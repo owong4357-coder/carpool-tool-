@@ -1,0 +1,78 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Carpool Planner</title>
+<style>
+:root{--ink:#1f2a24;--bg:#f6f4ee;--card:#fff;--line:#ddd8c8;--accent:#2f6f4f;--gold:#e0b100;--warn:#b3402a}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header{background:var(--accent);color:#fff;padding:16px 20px}header h1{margin:0;font-size:20px}header p{margin:2px 0 0;opacity:.85;font-size:13px}
+main{max-width:980px;margin:0 auto;padding:16px}section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px}
+h2{margin:0 0 8px;font-size:16px}input,select,textarea,button{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff}
+textarea{width:100%;min-height:80px}button{cursor:pointer;background:var(--accent);color:#fff;border-color:var(--accent)}button.alt{background:#fff;color:var(--accent)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}.note{font-size:12.5px;color:#5b655f}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:4px;border-bottom:1px solid var(--line)}td input[type=text]{width:100%}
+.stats{display:flex;gap:10px;flex-wrap:wrap}.stat{background:var(--bg);padding:6px 12px;border-radius:6px}.stat b{font-size:18px;display:block}
+.cars{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px}.car{border:1px solid var(--line);border-top:4px solid var(--gold);border-radius:6px;padding:10px}
+.car h3{margin:0}.pax{display:flex;justify-content:space-between;gap:6px;padding:4px 0;border-bottom:1px dashed var(--line)}.pax select{max-width:130px;font-size:13px}
+.un{border-top-color:var(--warn)}.bad{color:var(--warn)}#msg{position:fixed;bottom:12px;left:12px;background:var(--ink);color:#fff;padding:8px 12px;border-radius:6px;display:none}
+</style></head><body>
+<header><h1>Carpool Planner</h1><p>Plans car groups for each event. Shared live: anyone with the link sees and edits the same plan.</p></header>
+<main>
+<section><div class="row"><b>Event:</b><select id="evsel" onchange="openEv(this.value)"></select><button onclick="newEv()">New event</button><button class="alt" onclick="backup()">Download backup of all events</button></div></section>
+<div id="app"><section>Create or choose an event to begin.</section></div></main><div id="msg"></div>
+<script>
+const Z={Inner:[-37.82,144.97],North:[-37.70,144.97],East:[-37.82,145.20],"South-East":[-37.95,145.10],West:[-37.80,144.78]};
+const S={Inner:"melbourne,cbd,carlton,parkville,fitzroy,collingwood,richmond,abbotsford,cremorne,south yarra,prahran,windsor,st kilda,albert park,south melbourne,southbank,port melbourne,docklands,east melbourne,north melbourne,west melbourne,kensington,flemington,malvern,armadale,toorak,hawthorn",
+North:"brunswick,coburg,preston,reservoir,northcote,thornbury,fairfield,alphington,fawkner,essendon,moonee ponds,pascoe vale,glenroy,broadmeadows,craigieburn,epping,thomastown,lalor,bundoora,heidelberg,ivanhoe,greensborough,mill park,clifton hill,fitzroy north,macleod,watsonia,eltham",
+East:"camberwell,kew,balwyn,box hill,blackburn,doncaster,burwood,glen waverley,mount waverley,nunawading,ringwood,mitcham,templestowe,bulleen,surrey hills,canterbury,hawthorn east,box hill south,forest hill,vermont,croydon,lilydale",
+"South-East":"caulfield,elsternwick,brighton,bentleigh,oakleigh,clayton,springvale,dandenong,mentone,cheltenham,moorabbin,sandringham,hampton,carnegie,murrumbeena,chadstone,mulgrave,noble park,keysborough,narre warren,berwick,cranbourne,frankston,glen huntly,ormond,mckinnon",
+West:"footscray,yarraville,seddon,williamstown,altona,newport,sunshine,st albans,deer park,werribee,point cook,hoppers crossing,tarneit,melton,caroline springs,braybrook,maribyrnong,avondale heights,laverton,spotswood,essendon west,keilor,taylors lakes,tullamarine"};
+const MAP={};for(const z in S)S[z].split(",").forEach(s=>MAP[s]=z);
+const h=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const km=(a,b)=>{const r=x=>x*Math.PI/180,A=Math.sin(r(b[0]-a[0])/2)**2+Math.cos(r(a[0]))*Math.cos(r(b[0]))*Math.sin(r(b[1]-a[1])/2)**2;return 12742*Math.asin(Math.sqrt(A))};
+const det=(dz,pz,t)=>!Z[dz]||!Z[pz]||!Z[t]?1e9:Math.max(0,km(Z[dz],Z[pz])+km(Z[pz],Z[t])-km(Z[dz],Z[t])); // extra km to pick someone up on the way
+const api=async(m,u,b)=>{const r=await fetch("/api/"+u,{method:m,headers:{"content-type":"application/json"},body:b?JSON.stringify(b):undefined});return{ok:r.ok,s:r.status,d:await r.json().catch(()=>({}))}};
+let ev=null;const $=id=>document.getElementById(id);
+const toast=t=>{const m=$("msg");m.textContent=t;m.style.display="block";setTimeout(()=>m.style.display="none",3500)};
+async function list(){const r=await api("GET","events");if(!r.ok)return;$("evsel").innerHTML='<option value="">Choose a past or current event…</option>'+r.d.map(e=>`<option value="${h(e.id)}" ${ev&&ev.id==e.id?"selected":""}>${h(e.date||"")} – ${h(e.name)}</option>`).join("")}
+async function openEv(id){if(!id)return;const r=await api("GET","events/"+id);if(r.ok){ev=r.d;draw()}}
+async function newEv(){ev={id:Date.now().toString(36),name:"New event",date:new Date().toISOString().slice(0,10),destLabel:"",destZone:"Inner",people:[],cars:{},rev:0};await save();list();draw()}
+async function save(){const r=await api("PUT","events/"+ev.id,ev);if(r.ok)ev=r.d;else if(r.s==409){ev=r.d.latest;draw();toast("Someone else just changed this event. Showing their version; please redo your last edit.")}else toast("Could not save – try again.");return r.ok}
+const placed=()=>new Set(Object.values(ev.cars||{}).flat());
+function parse(){const t=$("paste").value.trim();if(!t)return;
+ t.split("\n").forEach(l=>{const c=l.split(/[,\t]/).map(x=>x.trim());if(!c[0])return;const sub=c[1]||"",yes=/^(y|yes|true|driver|1)/i.test(c[2]||"");
+ ev.people.push({id:Math.random().toString(36).slice(2,9),name:c[0],suburb:sub,zone:MAP[sub.toLowerCase()]||"",driver:yes,seats:yes?+(c[3]||3)||3:0})});
+ $("paste").value="";save().then(draw)}
+function field(k,v){ev[k]=v;save()}
+function pset(i,k,v){const p=ev.people.find(x=>x.id==i);p[k]=k=="seats"?Math.max(0,+v||0):v;if(k=="suburb"&&MAP[v.toLowerCase()])p.zone=MAP[v.toLowerCase()];if(k=="driver"&&v&&!p.seats)p.seats=3;save().then(draw)}
+function del(i){ev.people=ev.people.filter(x=>x.id!=i);for(const k in ev.cars)ev.cars[k]=ev.cars[k].filter(x=>x!=i);delete ev.cars[i];save().then(draw)}
+function gen(){if(Object.values(ev.cars||{}).flat().length&&!confirm("This rebuilds every car and replaces any moves you made by hand. Continue?"))return;
+ const d=ev.people.filter(p=>p.driver),cars={};d.forEach(p=>cars[p.id]=[]);let left=ev.people.filter(p=>!p.driver&&Z[p.zone]);
+ for(;;){let b=null;for(const p of left)for(const c of d){if(cars[c.id].length>=c.seats)continue;const x=det(c.zone,p.zone,ev.destZone);if(x>=1e8)continue;const y=x+cars[c.id].length*1e-3;if(!b||y<b.x)b={x:y,p,c}}
+ if(!b)break;cars[b.c.id].push(b.p.id);left=left.filter(q=>q!==b.p)}
+ ev.cars=cars;save().then(draw)}
+async function mv(pid,to){const r=await api("POST","events/"+ev.id+"/move",{personId:pid,to});if(r.ok)ev=r.d;else toast(r.d.error||"Move failed");draw()}
+function plan(){const P=i=>ev.people.find(x=>x.id==i),pl=placed();let o=`${ev.name} (${ev.date}) → ${ev.destLabel||"venue"} [${ev.destZone}]\n`;
+ ev.people.filter(p=>p.driver).forEach(d=>{o+=`\nCar: ${d.name} (${d.suburb||d.zone}) – ${(ev.cars[d.id]||[]).map(i=>P(i)?.name+" ("+P(i)?.suburb+")").join(", ")||"no passengers"}`});
+ const u=ev.people.filter(p=>!p.driver&&!pl.has(p.id));if(u.length)o+=`\n\nNot placed: ${u.map(p=>p.name).join(", ")}`;return o}
+function draw(){if(!ev)return;const P=i=>ev.people.find(x=>x.id==i),pl=placed(),dr=ev.people.filter(p=>p.driver),pax=ev.people.filter(p=>!p.driver);
+ const valid=new Set();dr.forEach(d=>(ev.cars[d.id]||[]).forEach(i=>P(i)&&!P(i).driver&&valid.add(i)));
+ const un=pax.filter(p=>!valid.has(p.id)),seats=dr.reduce((a,d)=>a+d.seats,0),free=d=>d.seats-(ev.cars[d.id]||[]).filter(i=>valid.has(i)).length;
+ const zs=(v)=>`<option value="">Choose zone</option>`+Object.keys(Z).map(z=>`<option ${z==v?"selected":""}>${z}</option>`).join("");
+ const carHtml=dr.map(d=>{const ps=(ev.cars[d.id]||[]).filter(i=>valid.has(i)).map(P);
+  return `<div class="car"><h3>${h(d.name)}</h3><div class="note">Driver · ${h(d.suburb)} (${h(d.zone||"no zone")}) · ${ps.length}/${d.seats} seats</div>`+
+  (ps.map(p=>`<div class="pax"><span>${h(p.name)}<br><span class="note">${h(p.suburb)}</span></span><select onchange="mv('${p.id}',this.value)"><option>Move to…</option><option value="unassigned">Unassigned</option>${dr.filter(x=>x.id!=d.id).map(x=>`<option value="${x.id}" ${free(x)<1?"disabled":""}>${h(x.name)}'s car${free(x)<1?" (full)":""}</option>`).join("")}</select></div>`).join("")||'<div class="note">No passengers yet</div>')+`</div>`}).join("");
+ const unHtml=un.map(p=>{const s=dr.filter(d=>free(d)>0).map(d=>({d,x:det(d.zone,p.zone,ev.destZone)})).filter(o=>o.x<1e8).sort((a,b)=>a.x-b.x).slice(0,3);
+  return `<div class="pax"><span>${h(p.name)} <span class="note">${h(p.suburb)} ${p.zone?"":'<b class="bad">– choose a zone above</b>'}</span><br>${s.length?s.map(o=>`<button class="alt" onclick="mv('${p.id}','${o.d.id}')">${h(o.d.name)} (+~${Math.round(o.x)} km)</button>`).join(" "):'<span class="note">No car with a free seat nearby</span>'}</span></div>`}).join("");
+ $("app").innerHTML=`<section><h2>Event</h2><div class="row"><input value="${h(ev.name)}" onchange="field('name',this.value);list()"><input type="date" value="${h(ev.date)}" onchange="field('date',this.value);list()">
+ Destination <input placeholder="Venue name" value="${h(ev.destLabel)}" onchange="field('destLabel',this.value)"><select onchange="field('destZone',this.value)">${Object.keys(Z).map(z=>`<option ${z==ev.destZone?"selected":""}>${z}</option>`).join("")}</select></div>
+ <div class="note">Zones are rough areas, so detours are estimates.</div></section>
+ <section><h2>Attendees</h2><textarea id="paste" placeholder="One per line: Name, Suburb, Driver? (yes/no), Spare seats&#10;Sam Lee, Brunswick, yes, 3&#10;Mia Tran, Coburg"></textarea><div class="row"><button onclick="parse()">Add people</button></div>
+ <table><tr><th>Name</th><th>Suburb</th><th>Zone</th><th>Drives</th><th>Seats</th><th></th></tr>${ev.people.map(p=>`<tr><td><input type="text" value="${h(p.name)}" onchange="pset('${p.id}','name',this.value)"></td><td><input type="text" value="${h(p.suburb)}" onchange="pset('${p.id}','suburb',this.value)"></td><td><select onchange="pset('${p.id}','zone',this.value)">${zs(p.zone)}</select></td><td><input type="checkbox" ${p.driver?"checked":""} onchange="pset('${p.id}','driver',this.checked)"></td><td><input type="number" min="0" style="width:60px" ${p.driver?"":"disabled"} value="${p.seats}" onchange="pset('${p.id}','seats',this.value)"></td><td><button class="alt" onclick="del('${p.id}')">Remove</button></td></tr>`).join("")}</table></section>
+ <section><div class="stats"><div class="stat"><b>${ev.people.length}</b>people</div><div class="stat"><b>${dr.length}</b>drivers</div><div class="stat"><b>${seats}</b>spare seats</div><div class="stat"><b>${pax.length-un.length}</b>placed</div><div class="stat"><b class="${un.length?"bad":""}">${un.length}</b>not placed</div></div>
+ <div class="row" style="margin-top:10px"><button onclick="gen()">Generate cars</button><button class="alt" onclick="navigator.clipboard.writeText(plan()).then(()=>toast('Plan copied'))">Copy plan</button><button class="alt" onclick="dl(JSON.stringify(ev,null,1),ev.name)">Download this event</button></div>
+ <div class="note">The tool never picks drivers: tick them above. Moves you make by hand are saved straight away and don't touch the other cars.</div></section>
+ <section><h2>Cars</h2><div class="cars">${carHtml||'<div class="note">Tick at least one driver, then press Generate cars.</div>'}</div></section>
+ ${un.length?`<section><h2 class="bad">Not placed (${un.length})</h2>${unHtml}<div class="note">Buttons show the nearest cars with a free seat and the estimated extra distance.</div></section>`:""}`}
+const dl=(t,n)=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type:"application/json"}));a.download=n.replace(/\W+/g,"-")+".json";a.click()};
+async function backup(){const r=await api("GET","backup");if(r.ok)dl(JSON.stringify(r.d,null,1),"carpool-backup-"+new Date().toISOString().slice(0,10))}
+list();setInterval(async()=>{if(document.activeElement.matches("input,textarea,select"))return;list();if(ev){const r=await api("GET","events/"+ev.id);if(r.ok&&r.d.rev!==ev.rev){ev=r.d;draw()}}},8000);
+</script></body></html>
