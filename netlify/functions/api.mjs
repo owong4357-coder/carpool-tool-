@@ -13,10 +13,15 @@ export default async (req) => {
     const q = (new URL(req.url).searchParams.get("q") || "").slice(0, 120);
     if (!q) return J([]);
     try {
-      const r = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=au&bounded=1&viewbox=144.4,-37.5,145.6,-38.4&q=" + encodeURIComponent(q),
+      const r = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&countrycodes=au&bounded=1&viewbox=144.4,-37.5,145.6,-38.4&q=" + encodeURIComponent(q),
         { headers: { "user-agent": "carpool-planner/1.0 (Wattle Fellowship event tool)", "accept-language": "en-AU" } });
       const d = await r.json();
-      return J(d.map((x) => ({ label: x.display_name.split(", ").slice(0, 3).join(", "), lat: +x.lat, lng: +x.lon })));
+      return J(d.map((x) => {
+        const a = x.address || {}, sub = a.suburb || a.neighbourhood || a.town || a.city_district || a.city || "";
+        const first = x.name || [a.house_number, a.road].filter(Boolean).join(" ");
+        const label = [...new Set([first, sub, a.postcode].filter(Boolean))].join(", ");
+        return { label: label || x.display_name.split(", ").slice(0, 3).join(", "), lat: +x.lat, lng: +x.lon, postcode: a.postcode || "", suburb: sub };
+      }));
     } catch { return J({ error: "Search failed" }, 502); }
   }
   if (p[0] === "backup") return J(await all()); // every event, for the backup button
