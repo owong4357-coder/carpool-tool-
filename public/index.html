@@ -34,20 +34,32 @@ const api=async(m,u,b)=>{const r=await fetch("/api/"+u,{method:m,headers:{"conte
 let ev=null;const $=id=>document.getElementById(id);
 const toast=t=>{const m=$("msg");m.textContent=t;m.style.display="block";setTimeout(()=>m.style.display="none",3500)};
 async function list(){const r=await api("GET","events");if(!r.ok)return;$("evsel").innerHTML='<option value="">Choose a past or current event…</option>'+r.d.map(e=>`<option value="${h(e.id)}" ${ev&&ev.id==e.id?"selected":""}>${h(e.date||"")} – ${h(e.name)}</option>`).join("")}
-async function openEv(id){if(!id)return;const r=await api("GET","events/"+id);if(r.ok){ev=r.d;draw()}}
+async function openEv(id){if(!id)return;const r=await api("GET","events/"+id);if(r.ok){ev=r.d;draw();locate()}}
 async function newEv(){ev={id:Date.now().toString(36),name:"New event",date:new Date().toISOString().slice(0,10),destLabel:"",destZone:"Inner",people:[],cars:{},rev:0};await save();list();draw()}
 async function save(){const r=await api("PUT","events/"+ev.id,ev);if(r.ok)ev=r.d;else if(r.s==409){ev=r.d.latest;draw();toast("Someone else just changed this event. Showing their version; please redo your last edit.")}else toast("Could not save – try again.");return r.ok}
 const placed=()=>new Set(Object.values(ev.cars||{}).flat());
 function parse(){const t=$("paste").value.trim();if(!t)return;
  t.split("\n").forEach(l=>{const c=l.split(/[,\t]/).map(x=>x.trim());if(!c[0])return;const sub=c[1]||"",yes=/^(y|yes|true|driver|1)/i.test(c[2]||"");
  ev.people.push({id:Math.random().toString(36).slice(2,9),name:c[0],suburb:sub,zone:MAP[sub.toLowerCase()]||"",driver:yes,seats:yes?+(c[3]||3)||3:0})});
- $("paste").value="";save().then(draw)}
+ $("paste").value="";save().then(()=>{draw();locate()})}
+const nz=P=>Object.keys(Z).reduce((a,b)=>km(Z[a],P)<km(Z[b],P)?a:b);
+const pt=p=>p.lat?[p.lat,p.lng]:Z[p.zone];
+const fmt=m=>{m=(m%1440+1440)%1440;const x=Math.floor(m/60);return(x%12||12)+":"+String(Math.round(m%60)).padStart(2,"0")+(x<12?" am":" pm")};
+function eta(d,ps){const T=destPt();if(!T||!pt(d))return null;let cur=pt(d),k=0,q=ps.filter(pt);while(q.length){q.sort((a,b)=>km(cur,pt(a))-km(cur,pt(b)));const n=q.shift();k+=km(cur,pt(n));cur=pt(n)}k+=km(cur,T);return Math.round(k*1.35/35*60+3*ps.length)}
+function etaText(d,ps){const m=eta(d,ps);if(m==null)return"";if(!ev.time)return`[~${m} min drive]`;const[a,b]=ev.time.split(":"),t=+a*60+ +b;return`[~${m} min drive: leave by ${fmt(t-m)} to arrive by ${fmt(t)}]`}
+const etaHtml=(d,ps)=>{const t=etaText(d,ps);return t?`<div class="note"><b>Est.</b> ${t.slice(1,-1)}</div>`:""};
+let busy=false;
+async function locate(){if(busy||!ev)return;busy=true;try{for(;;){const p=ev.people.find(x=>!x.lat&&!x.tried&&x.suburb);if(!p)break;p.tried=1;
+ const twin=ev.people.find(x=>x.lat&&x.suburb.toLowerCase()==p.suburb.toLowerCase());let x=twin?{lat:twin.lat,lng:twin.lng,postcode:twin.postcode}:null;
+ if(!x){toast("Finding locations… "+ev.people.filter(q=>!q.lat&&!q.tried&&q.suburb).length+" left");const r=await api("GET","geocode?q="+encodeURIComponent(p.suburb));x=r.ok&&r.d[0];await new Promise(r=>setTimeout(r,1100))}
+ if(x){p.lat=x.lat;p.lng=x.lng;p.postcode=x.postcode||p.postcode||"";p.zone=p.zone||MAP[p.suburb.toLowerCase()]||nz([x.lat,x.lng])}
+ await save();draw()}}finally{busy=false}}
 let DR=[];
 async function dsearch(){const q=$("dq").value.trim();if(!q)return;$("dres").innerHTML='<span class="note">Searching…</span>';const r=await api("GET","geocode?q="+encodeURIComponent(q));DR=r.ok&&Array.isArray(r.d)?r.d:[];
  $("dres").innerHTML=DR.length?DR.map((x,i)=>`<div class="pax"><span>${h(x.label)}</span><button class="alt" onclick="dpick(${i})">Use this</button></div>`).join(""):'<span class="note bad">No match in Melbourne. Try a more specific name or a street address.</span>'}
-function dpick(i){const x=DR[i],P=[x.lat,x.lng];ev.destLabel=x.label;ev.destLat=x.lat;ev.destLng=x.lng;ev.destZone=Object.keys(Z).reduce((a,b)=>km(Z[a],P)<km(Z[b],P)?a:b);save().then(draw)}
+function dpick(i){const x=DR[i],P=[x.lat,x.lng];ev.destLabel=x.label;ev.destLat=x.lat;ev.destLng=x.lng;ev.destZone=nz(P);save().then(draw)}
 function field(k,v){ev[k]=v;save()}
-function pset(i,k,v){const p=ev.people.find(x=>x.id==i);p[k]=k=="seats"?Math.max(0,+v||0):v;if(k=="suburb"&&MAP[v.toLowerCase()])p.zone=MAP[v.toLowerCase()];if(k=="driver"&&v&&!p.seats)p.seats=3;save().then(draw)}
+function pset(i,k,v){const p=ev.people.find(x=>x.id==i);p[k]=k=="seats"?Math.max(0,+v||0):v;if(k=="suburb"&&MAP[v.toLowerCase()])p.zone=MAP[v.toLowerCase()];if(k=="driver"&&v&&!p.seats)p.seats=3;if(k=="suburb"){p.lat=null;p.tried=0;p.postcode=""}save().then(()=>{draw();locate()})}
 function del(i){ev.people=ev.people.filter(x=>x.id!=i);for(const k in ev.cars)ev.cars[k]=ev.cars[k].filter(x=>x!=i);delete ev.cars[i];save().then(draw)}
 function gen(){if(Object.values(ev.cars||{}).flat().length&&!confirm("This rebuilds every car and replaces any moves you made by hand. Continue?"))return;
  const d=ev.people.filter(p=>p.driver),cars={};d.forEach(p=>cars[p.id]=[]);let left=ev.people.filter(p=>!p.driver&&Z[p.zone]);
@@ -56,28 +68,28 @@ function gen(){if(Object.values(ev.cars||{}).flat().length&&!confirm("This rebui
  ev.cars=cars;save().then(draw)}
 async function mv(pid,to){const r=await api("POST","events/"+ev.id+"/move",{personId:pid,to});if(r.ok)ev=r.d;else toast(r.d.error||"Move failed");draw()}
 function plan(){const P=i=>ev.people.find(x=>x.id==i),pl=placed();let o=`${ev.name} (${ev.date}) → ${ev.destLabel||"venue"} [${ev.destZone}]\n`;
- ev.people.filter(p=>p.driver).forEach(d=>{o+=`\nCar: ${d.name} (${d.suburb||d.zone}) – ${(ev.cars[d.id]||[]).map(i=>P(i)?.name+" ("+P(i)?.suburb+")").join(", ")||"no passengers"}`});
+ ev.people.filter(p=>p.driver).forEach(d=>{o+=`\nCar: ${d.name} (${d.suburb||d.zone}) – ${(ev.cars[d.id]||[]).map(i=>P(i)?.name+" ("+P(i)?.suburb+")").join(", ")||"no passengers"} ${etaText(d,(ev.cars[d.id]||[]).map(P).filter(Boolean))}`});
  const u=ev.people.filter(p=>!p.driver&&!pl.has(p.id));if(u.length)o+=`\n\nNot placed: ${u.map(p=>p.name).join(", ")}`;return o}
 function draw(){if(!ev)return;const P=i=>ev.people.find(x=>x.id==i),pl=placed(),dr=ev.people.filter(p=>p.driver),pax=ev.people.filter(p=>!p.driver);
  const valid=new Set();dr.forEach(d=>(ev.cars[d.id]||[]).forEach(i=>P(i)&&!P(i).driver&&valid.add(i)));
  const un=pax.filter(p=>!valid.has(p.id)),seats=dr.reduce((a,d)=>a+d.seats,0),free=d=>d.seats-(ev.cars[d.id]||[]).filter(i=>valid.has(i)).length;
  const zs=(v)=>`<option value="">Choose zone</option>`+Object.keys(Z).map(z=>`<option ${z==v?"selected":""}>${z}</option>`).join("");
  const carHtml=dr.map(d=>{const ps=(ev.cars[d.id]||[]).filter(i=>valid.has(i)).map(P);
-  return `<div class="car"><h3>${h(d.name)}</h3><div class="note">Driver · ${h(d.suburb)} (${h(d.zone||"no zone")}) · ${ps.length}/${d.seats} seats</div>`+
+  return `<div class="car"><h3>${h(d.name)}</h3><div class="note">Driver · ${h(d.suburb)} (${h(d.zone||"no zone")}) · ${ps.length}/${d.seats} seats</div>${etaHtml(d,ps)}`+
   (ps.map(p=>`<div class="pax"><span>${h(p.name)}<br><span class="note">${h(p.suburb)}</span></span><select onchange="mv('${p.id}',this.value)"><option>Move to…</option><option value="unassigned">Unassigned</option>${dr.filter(x=>x.id!=d.id).map(x=>`<option value="${x.id}" ${free(x)<1?"disabled":""}>${h(x.name)}'s car${free(x)<1?" (full)":""}</option>`).join("")}</select></div>`).join("")||'<div class="note">No passengers yet</div>')+`</div>`}).join("");
  const unHtml=un.map(p=>{const s=dr.filter(d=>free(d)>0).map(d=>({d,x:det(d.zone,p.zone,destPt())})).filter(o=>o.x<1e8).sort((a,b)=>a.x-b.x).slice(0,3);
   return `<div class="pax"><span>${h(p.name)} <span class="note">${h(p.suburb)} ${p.zone?"":'<b class="bad">– choose a zone above</b>'}</span><br>${s.length?s.map(o=>`<button class="alt" onclick="mv('${p.id}','${o.d.id}')">${h(o.d.name)} (+~${Math.round(o.x)} km)</button>`).join(" "):'<span class="note">No car with a free seat nearby</span>'}</span></div>`}).join("");
- $("app").innerHTML=`<section><h2>Event</h2><div class="row"><input value="${h(ev.name)}" onchange="field('name',this.value);list()"><input type="date" value="${h(ev.date)}" onchange="field('date',this.value);list()">
+ $("app").innerHTML=`<section><h2>Event</h2><div class="row"><input value="${h(ev.name)}" onchange="field('name',this.value);list()"><input type="date" value="${h(ev.date)}" onchange="field('date',this.value);list()"> Arrive by <input type="time" value="${h(ev.time||"")}" onchange="field('time',this.value);draw()">
  </div><div class="row">Destination <input id="dq" style="min-width:280px" placeholder="Search a venue or address" value="${h(ev.destLabel)}" onkeydown="if(event.key=='Enter')dsearch()"><button onclick="dsearch()">Search</button><span class="note">${ev.destLat?'Detected area: <b>'+h(ev.destZone)+'</b>':'<b class="bad">Destination not set yet</b>'}</span></div><div id="dres"></div>
  <div class="note">Zones are rough areas, so detours are estimates.</div></section>
  <section><h2>Attendees</h2><textarea id="paste" placeholder="One per line: Name, Suburb, Driver? (yes/no), Spare seats&#10;Sam Lee, Brunswick, yes, 3&#10;Mia Tran, Coburg"></textarea><div class="row"><button onclick="parse()">Add people</button></div>
- <table><tr><th>Name</th><th>Suburb</th><th>Zone</th><th>Drives</th><th>Seats</th><th></th></tr>${ev.people.map(p=>`<tr><td><input type="text" value="${h(p.name)}" onchange="pset('${p.id}','name',this.value)"></td><td><input type="text" value="${h(p.suburb)}" onchange="pset('${p.id}','suburb',this.value)"></td><td><select onchange="pset('${p.id}','zone',this.value)">${zs(p.zone)}</select></td><td><input type="checkbox" ${p.driver?"checked":""} onchange="pset('${p.id}','driver',this.checked)"></td><td><input type="number" min="0" style="width:60px" ${p.driver?"":"disabled"} value="${p.seats}" onchange="pset('${p.id}','seats',this.value)"></td><td><button class="alt" onclick="del('${p.id}')">Remove</button></td></tr>`).join("")}</table></section>
+ <table><tr><th>Name</th><th>Suburb, postcode or address</th><th>Postcode</th><th>Zone</th><th>Drives</th><th>Seats</th><th></th></tr>${ev.people.map(p=>`<tr><td><input type="text" value="${h(p.name)}" onchange="pset('${p.id}','name',this.value)"></td><td><input type="text" value="${h(p.suburb)}" onchange="pset('${p.id}','suburb',this.value)"></td><td>${h(p.postcode||"")}</td><td><select onchange="pset('${p.id}','zone',this.value)">${zs(p.zone)}</select></td><td><input type="checkbox" ${p.driver?"checked":""} onchange="pset('${p.id}','driver',this.checked)"></td><td><input type="number" min="0" style="width:60px" ${p.driver?"":"disabled"} value="${p.seats}" onchange="pset('${p.id}','seats',this.value)"></td><td><button class="alt" onclick="del('${p.id}')">Remove</button></td></tr>`).join("")}</table></section>
  <section><div class="stats"><div class="stat"><b>${ev.people.length}</b>people</div><div class="stat"><b>${dr.length}</b>drivers</div><div class="stat"><b>${seats}</b>spare seats</div><div class="stat"><b>${pax.length-un.length}</b>placed</div><div class="stat"><b class="${un.length?"bad":""}">${un.length}</b>not placed</div></div>
  <div class="row" style="margin-top:10px"><button onclick="gen()">Generate cars</button><button class="alt" onclick="navigator.clipboard.writeText(plan()).then(()=>toast('Plan copied'))">Copy plan</button><button class="alt" onclick="dl(JSON.stringify(ev,null,1),ev.name)">Download this event</button></div>
  <div class="note">The tool never picks drivers: tick them above. Moves you make by hand are saved straight away and don't touch the other cars.</div></section>
- <section><h2>Cars</h2><div class="cars">${carHtml||'<div class="note">Tick at least one driver, then press Generate cars.</div>'}</div></section>
+ <section><h2>Cars</h2><div class="note">Drive times are rough estimates (about 35 km/h average plus 3 minutes per pickup, no live traffic). Check Google Maps before the day.</div><div class="cars">${carHtml||'<div class="note">Tick at least one driver, then press Generate cars.</div>'}</div></section>
  ${un.length?`<section><h2 class="bad">Not placed (${un.length})</h2>${unHtml}<div class="note">Buttons show the nearest cars with a free seat and the estimated extra distance.</div></section>`:""}`}
 const dl=(t,n)=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type:"application/json"}));a.download=n.replace(/\W+/g,"-")+".json";a.click()};
 async function backup(){const r=await api("GET","backup");if(r.ok)dl(JSON.stringify(r.d,null,1),"carpool-backup-"+new Date().toISOString().slice(0,10))}
-list();setInterval(async()=>{if(document.activeElement.matches("input,textarea,select"))return;list();if(ev){const r=await api("GET","events/"+ev.id);if(r.ok&&r.d.rev!==ev.rev){ev=r.d;draw()}}},8000);
+list();setInterval(async()=>{if(busy||document.activeElement.matches("input,textarea,select"))return;list();if(ev){const r=await api("GET","events/"+ev.id);if(r.ok&&r.d.rev!==ev.rev){ev=r.d;draw()}}},8000);
 </script></body></html>
